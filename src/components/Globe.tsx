@@ -5,12 +5,6 @@ import axios from 'axios';
 import { Loader2, X, AlertCircle } from 'lucide-react';
 import ArticleView from './ArticleView';
 
-// Focus countries specified by user
-const FOCUS_COUNTRIES = [
-  'Afghanistan', 'Pakistan', 'Russia', 'Ukraine', 
-  'United States of America', 'Israel', 'Iran', 'China', 'India'
-];
-
 export default function GlobeView() {
   const globeEl = useRef<any>(null);
   const [countries, setCountries] = useState<any>({ features: [] });
@@ -20,12 +14,25 @@ export default function GlobeView() {
   const [loadingNews, setLoadingNews] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedArticle, setSelectedArticle] = useState<any | null>(null);
+  const [arcsData, setArcsData] = useState<any[]>([]);
+  const [countriesGeo, setCountriesGeo] = useState<any[]>([]);
+  const [tensionMap, setTensionMap] = useState<Record<string, number>>({});
 
   useEffect(() => {
     // Load country polygons geojson
     fetch('https://raw.githubusercontent.com/vasturiano/react-globe.gl/master/example/datasets/ne_110m_admin_0_countries.geojson')
       .then(res => res.json())
-      .then(setCountries);
+      .then(data => {
+        setCountries(data);
+        setCountriesGeo(data.features);
+      });
+
+    // Fetch Global Tension Heatmap Data
+    axios.get('http://localhost:3001/api/global-tension')
+      .then(res => {
+        setTensionMap(res.data);
+      })
+      .catch(err => console.error("Failed to load global tension", err));
   }, []);
 
   const fetchNews = async (countryName: string) => {
@@ -51,14 +58,49 @@ export default function GlobeView() {
     
     // Animate camera to clicked country
     if (globeEl.current) {
-      // Very rough centroid logic or just point to center of bounding box
-      // Globe.gl automatically provides lat/lng in click event, but for polygons we can point camera roughly
-      // We'll just zoom slightly for now.
+      globeEl.current.pointOfView({ lat: polygon.properties.LABEL_Y, lng: polygon.properties.LABEL_X, altitude: 1.5 }, 1000);
     }
 
     setSelectedCountry(countryName);
     setSelectedArticle(null); // Clear active article on new country selection
+    setArcsData([]); // Clear old arcs
     fetchNews(countryName);
+  };
+
+  // Callback from ArticleView when an article and its matrix is loaded
+  const handleArticleLoaded = (articleData: any) => {
+    if (!articleData?.impactMatrix?.players || !selectedCountry) return;
+
+    const sourceCountry = countriesGeo.find((f: any) => 
+      f.properties.ADMIN.toLowerCase() === selectedCountry.toLowerCase() ||
+      f.properties.SOVEREIGNT.toLowerCase() === selectedCountry.toLowerCase()
+    );
+
+    if (!sourceCountry) return;
+
+    const newArcs: any[] = [];
+    const players = articleData.impactMatrix.players;
+
+    players.forEach((player: string) => {
+      if (player.toLowerCase() === selectedCountry.toLowerCase()) return;
+      
+      const targetCountry = countriesGeo.find((f: any) => 
+        f.properties.ADMIN.toLowerCase().includes(player.toLowerCase()) ||
+        f.properties.SOVEREIGNT.toLowerCase().includes(player.toLowerCase())
+      );
+
+      if (targetCountry && targetCountry.properties.LABEL_Y && targetCountry.properties.LABEL_X) {
+        newArcs.push({
+          startLat: sourceCountry.properties.LABEL_Y,
+          startLng: sourceCountry.properties.LABEL_X,
+          endLat: targetCountry.properties.LABEL_Y,
+          endLng: targetCountry.properties.LABEL_X,
+          color: ['#ef4444', '#3b82f6'] // Red to Blue gradient
+        });
+      }
+    });
+
+    setArcsData(newArcs);
   };
 
   return (
@@ -72,19 +114,52 @@ export default function GlobeView() {
         backgroundImageUrl="//unpkg.com/three-globe/example/img/night-sky.png"
         
         polygonsData={countries.features}
-        polygonAltitude={d => (d === hoverD ? 0.08 : 0.04)}
-        polygonCapColor={d => 
-          FOCUS_COUNTRIES.includes((d as any).properties.ADMIN) 
-            ? (d === hoverD ? '#ef4444' : 'rgba(239, 68, 68, 0.4)') // Highlight focus areas in red
-            : (d === hoverD ? 'rgba(56, 189, 248, 0.6)' : 'rgba(15, 23, 42, 0.1)')
-        }
-        polygonSideColor={() => 'rgba(0,0,0,0.1)'}
+        polygonAltitude={(d: any) => (d === hoverD ? 0.08 : 0.04)}
+        polygonCapColor={(d: any) => {
+          if (d === hoverD) return 'rgba(56, 189, 248, 0.8)'; // Hover bright blue
+
+          const countryName = d.properties.ADMIN;
+          
+          // Match country to tension map (basic string match)
+          let score = 0;
+          for (const key in tensionMap) {
+             if (countryName.toLowerCase().includes(key.toLowerCase()) || key.toLowerCase().includes(countryName.toLowerCase())) {
+                score += tensionMap[key];
+             }
+          }
+
+          if (score < -0.1) {
+            // Negative sentiment / High Tension -> Red/Orange gradient based on intensity
+            const intensity = Math.min(Math.abs(score) * 0.5, 0.9);
+            return `rgba(239, 68, 68, ${intensity + 0.1})`; // Red scale
+          } else if (score > 0.1) {
+            // Positive sentiment / Stable -> Green/Teal
+            const intensity = Math.min(score * 0.5, 0.7);
+            return `rgba(16, 185, 129, ${intensity + 0.1})`; // Emerald scale
+          }
+          
+          return 'rgba(15, 23, 42, 0.3)'; // Default dark navy
+        }}
+        polygonSideColor={() => 'rgba(0,0,0,0.2)'}
         polygonStrokeColor={() => '#111'}
         onPolygonHover={setHoverD}
         onPolygonClick={handleCountryClick}
         
         atmosphereColor="#3b82f6"
         atmosphereAltitude={0.15}
+
+        // Arcs for Ripple Effect
+        arcsData={arcsData}
+        arcStartLat={(d: any) => d.startLat}
+        arcStartLng={(d: any) => d.startLng}
+        arcEndLat={(d: any) => d.endLat}
+        arcEndLng={(d: any) => d.endLng}
+        arcColor={(d: any) => d.color}
+        arcDashLength={0.4}
+        arcDashGap={0.2}
+        arcDashAnimateTime={1500}
+        arcStroke={1}
+        arcAltitudeAutoScale={0.3}
       />
 
       {/* Floating Header */}
@@ -104,10 +179,14 @@ export default function GlobeView() {
         {selectedArticle && (
           <ArticleView
             key="article-view"
-            newsItem={selectedArticle}
-            allNews={news}
-            onClose={() => setSelectedArticle(null)}
+            newsItem={{...selectedArticle, country: selectedCountry}}
+            allNews={news.map(n => ({...n, country: selectedCountry}))}
+            onClose={() => {
+              setSelectedArticle(null);
+              setArcsData([]); // Clear arcs when closing article
+            }}
             onNavigate={(item) => setSelectedArticle(item)}
+            onArticleLoaded={handleArticleLoaded}
           />
         )}
       </AnimatePresence>
@@ -180,14 +259,22 @@ export default function GlobeView() {
 
       {/* Legend / Overlay */}
       <div className="absolute bottom-6 left-6 pointer-events-none">
-        <div className="bg-neutral-900/80 backdrop-blur-md border border-neutral-800 p-4 rounded-2xl flex items-center gap-6 shadow-2xl">
-          <div className="flex items-center gap-2 text-sm text-neutral-300">
-            <div className="w-4 h-4 rounded bg-red-500/40 border border-red-500"></div>
-            Conflict / Watch Zones
+        <div className="bg-neutral-900/80 backdrop-blur-md border border-neutral-800 p-4 rounded-2xl flex flex-col gap-3 shadow-2xl">
+          <div className="text-xs font-mono text-neutral-400 uppercase tracking-widest mb-1 border-b border-neutral-800 pb-2">Global Sentiment Heatmap</div>
+          
+          <div className="flex items-center gap-3 text-sm text-neutral-300">
+            <div className="w-5 h-5 rounded bg-red-500/60 border border-red-500 shadow-[0_0_10px_rgba(239,68,68,0.5)]"></div>
+            High Tension / Conflict Zone
           </div>
-          <div className="flex items-center gap-2 text-sm text-neutral-300">
-            <div className="w-4 h-4 rounded bg-slate-900/50 border border-slate-700"></div>
-            Standard
+          
+          <div className="flex items-center gap-3 text-sm text-neutral-300">
+            <div className="w-5 h-5 rounded bg-emerald-500/60 border border-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.5)]"></div>
+            Stable / Positive Developments
+          </div>
+          
+          <div className="flex items-center gap-3 text-sm text-neutral-300">
+            <div className="w-5 h-5 rounded bg-slate-900/50 border border-slate-700"></div>
+            Neutral / No Current Intel
           </div>
         </div>
       </div>

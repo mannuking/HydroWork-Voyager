@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { X, ExternalLink, ChevronLeft, ChevronRight, Share2, Orbit, ShieldAlert, Cpu } from 'lucide-react';
+import { X, ExternalLink, ChevronLeft, ChevronRight, Orbit, ShieldAlert, Cpu } from 'lucide-react';
 import axios from 'axios';
 import DOMPurify from 'dompurify';
 
@@ -9,9 +9,10 @@ interface ArticleViewProps {
   allNews: any[];
   onClose: () => void;
   onNavigate: (newsItem: any) => void;
+  onArticleLoaded?: (articleData: any) => void;
 }
 
-export default function ArticleView({ newsItem, allNews, onClose, onNavigate }: ArticleViewProps) {
+export default function ArticleView({ newsItem, allNews, onClose, onNavigate, onArticleLoaded }: ArticleViewProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [articleData, setArticleData] = useState<any>(null);
@@ -30,21 +31,30 @@ export default function ArticleView({ newsItem, allNews, onClose, onNavigate }: 
       setIframeMode(false);
       
       try {
-        const response = await axios.get(`http://localhost:3001/api/article?url=${encodeURIComponent(newsItem.link)}`);
+        const response = await axios.get(`http://localhost:3001/api/article?url=${encodeURIComponent(newsItem.link)}&country=${encodeURIComponent(newsItem.country || 'Unknown')}&title=${encodeURIComponent(newsItem.title || '')}`);
         if (isMounted) {
-          if (response.data.error || !response.data.content) {
-            // Readability failed, fallback to iframe
-            setIframeMode(true);
-            setArticleData({ targetUrl: response.data.targetUrl || newsItem.link });
-          } else {
+          // If the AI impact matrix is successfully generated (even via fallback), render it
+          if (response.data.impactMatrix) {
             setArticleData(response.data);
+            if (onArticleLoaded) onArticleLoaded(response.data);
           }
+
+          if (response.data.error || !response.data.content) {
+            // Readability failed (e.g. 403 Forbidden), fallback to iframe but KEEP the UI Matrix above it
+            setIframeMode(true);
+            setArticleData(prev => ({ 
+              ...prev, 
+              targetUrl: response.data.targetUrl || newsItem.link,
+              impactMatrix: response.data.impactMatrix // Retain the generated matrix
+            }));
+          } 
+          
           setLoading(false);
         }
       } catch (err) {
         if (isMounted) {
           console.error("Failed to parse article", err);
-          // Network fail, fallback to iframe directly from frontend if possible, or proxy
+          // Network fail, fallback to iframe directly from frontend if possible
           setIframeMode(true);
           setArticleData({ targetUrl: newsItem.link });
           setLoading(false);
@@ -57,7 +67,7 @@ export default function ArticleView({ newsItem, allNews, onClose, onNavigate }: 
     return () => {
       isMounted = false;
     };
-  }, [newsItem]);
+  }, [newsItem.link, newsItem.country, newsItem.title]); // Only re-run if the actual article identity changes, preventing infinite loops
 
   return (
     <motion.div
@@ -131,13 +141,58 @@ export default function ArticleView({ newsItem, allNews, onClose, onNavigate }: 
               </a>
             </div>
           ) : iframeMode ? (
-            <div className="w-full h-full bg-white relative">
-              <iframe
-                src={`http://localhost:3001/api/proxy?url=${encodeURIComponent(articleData?.targetUrl || newsItem.link)}`}
-                className="w-full h-full border-none"
-                title="External News Viewer"
-                sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
-              />
+            <div className="flex-1 w-full flex flex-col relative h-full">
+              
+              {/* If we have the Impact Matrix, show it at the top even in iframe mode! */}
+              {articleData?.impactMatrix && (
+                <div className="p-8 md:p-12 lg:px-20 max-w-4xl mx-auto w-full shrink-0">
+                  <header className="mb-8">
+                    <h1 className="text-3xl font-bold text-white leading-tight mb-4">
+                      {articleData?.title || newsItem.title}
+                    </h1>
+                  </header>
+                  
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-neutral-900/50 border border-neutral-800 rounded-2xl p-6 backdrop-blur-sm relative overflow-hidden">
+                    <div className="absolute inset-0 bg-gradient-to-br from-blue-500/5 to-purple-500/5 pointer-events-none" />
+                    
+                    {/* The Spark */}
+                    <div className="space-y-3 relative z-10">
+                      <div className="flex items-center gap-2 text-red-400 font-mono text-sm uppercase tracking-widest">
+                        <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                        The Spark
+                      </div>
+                      <p className="text-neutral-200 leading-relaxed font-medium">
+                        {articleData.impactMatrix.spark}
+                      </p>
+                    </div>
+
+                    {/* Key Players */}
+                    <div className="space-y-3 relative z-10">
+                      <div className="flex items-center gap-2 text-emerald-400 font-mono text-sm uppercase tracking-widest">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                        Key Entities
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {articleData.impactMatrix.players.map((player: string, idx: number) => (
+                          <span key={idx} className="px-3 py-1 bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 rounded-lg text-sm font-medium">
+                            {player}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* External Iframe Content below the Matrix */}
+              <div className="flex-1 bg-white relative min-h-[500px] w-full border-t border-neutral-800">
+                <iframe
+                  src={`http://localhost:3001/api/proxy?url=${encodeURIComponent(articleData?.targetUrl || newsItem.link)}`}
+                  className="w-full h-full border-none"
+                  title="External News Viewer"
+                  sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
+                />
+              </div>
             </div>
           ) : (
             <motion.div 
@@ -166,6 +221,60 @@ export default function ArticleView({ newsItem, allNews, onClose, onNavigate }: 
                   </p>
                 )}
               </header>
+
+              {articleData?.impactMatrix && (
+                <div className="mb-12 grid grid-cols-1 md:grid-cols-2 gap-6 bg-neutral-900/50 border border-neutral-800 rounded-2xl p-6 md:p-8 backdrop-blur-sm relative overflow-hidden">
+                  <div className="absolute inset-0 bg-gradient-to-br from-blue-500/5 to-purple-500/5 pointer-events-none" />
+                  
+                  {/* The Spark */}
+                  <div className="space-y-3 relative z-10">
+                    <div className="flex items-center gap-2 text-red-400 font-mono text-sm uppercase tracking-widest">
+                      <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                      The Spark
+                    </div>
+                    <p className="text-neutral-200 leading-relaxed font-medium">
+                      {articleData.impactMatrix.spark}
+                    </p>
+                  </div>
+
+                  {/* Key Players */}
+                  <div className="space-y-3 relative z-10">
+                    <div className="flex items-center gap-2 text-emerald-400 font-mono text-sm uppercase tracking-widest">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                      Key Entities Involved
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {articleData.impactMatrix.players.map((player: string, idx: number) => (
+                        <span key={idx} className="px-3 py-1 bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 rounded-lg text-sm font-medium">
+                          {player}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Global Ripple */}
+                  <div className="space-y-3 relative z-10">
+                    <div className="flex items-center gap-2 text-blue-400 font-mono text-sm uppercase tracking-widest">
+                      <span className="w-2 h-2 rounded-full bg-blue-500" />
+                      Global Ripple Effect
+                    </div>
+                    <p className="text-neutral-300 leading-relaxed text-sm">
+                      {articleData.impactMatrix.ripple}
+                    </p>
+                  </div>
+
+                  {/* The History */}
+                  <div className="space-y-3 relative z-10">
+                    <div className="flex items-center gap-2 text-amber-400 font-mono text-sm uppercase tracking-widest">
+                      <span className="w-2 h-2 rounded-full bg-amber-500" />
+                      Historical Context
+                    </div>
+                    <p className="text-neutral-400 leading-relaxed text-sm italic border-l-2 border-amber-500/30 pl-3">
+                      {articleData.impactMatrix.history}
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {articleData?.image && (
                 <div className="mb-12 rounded-2xl overflow-hidden border border-neutral-800 bg-neutral-900 shadow-2xl">

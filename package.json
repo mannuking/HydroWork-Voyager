@@ -4,8 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently \"npm run dev:frontend\" \"npm run dev:server\"",
-    "dev:frontend": "vite",
+    "dev": "echo \"\\n\\n🚀 VOYAGER MULTI-TERMINAL MODE ACTIVATED!\\n\\nTo prevent infinite loops and port collisions, please run these two commands in SEPARATE terminals:\\n\\n▶ Terminal 1: npm run dev:client\\n▶ Terminal 2: npm run dev:server\\n\\n\" && exit 1",
+    "dev:client": "vite",
     "dev:server": "cd server && npm install && npx tsx watch index.ts",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
@@ -32,7 +32,6 @@
     "@types/three": "^0.183.1",
     "@vitejs/plugin-react": "^5.1.1",
     "autoprefixer": "^10.4.27",
-    "concurrently": "^9.2.1",
     "eslint": "^9.39.1",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.24",

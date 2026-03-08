@@ -1,15 +1,7 @@
 import Parser from 'rss-parser';
-
-async function testBing() {
-  const parser = new Parser();
-  try {
-    const feed = await parser.parseURL('https://www.bing.com/news/search?q=India+conflict&format=rss');
-    console.log(feed.items.slice(0, 3).map(i => ({
-      title: i.title,
-      link: i.link
-    })));
-  } catch (e) {
-    console.log("Error:", e.message);
-  }
-}
-testBing();
+const parser = new Parser({
+  headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }
+});
+parser.parseURL('https://www.bing.com/news/search?q=India+conflict&format=rss')
+  .then(f => console.log("BING SUCCESS:", f.items.slice(0, 2).map(i => i.title)))
+  .catch(e => console.error("BING ERROR:", e));
